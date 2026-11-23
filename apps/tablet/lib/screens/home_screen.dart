@@ -72,10 +72,11 @@ class _HomeScreenState extends State<HomeScreen> {
   /// share the same controller — passes down to [_ProductList].
   final ScrollController _scrollController = ScrollController();
 
-  // Hidden service entry: 12 quick taps on the language icon. The
-  // threshold was 5 on the machid badge; bumped to 12 + moved to the
-  // language icon because random customers fiddling with the badge
-  // were accidentally landing on the PIN screen.
+  // Hidden service entry: 10 quick taps within 5 s on the «shelves»
+  // caption above the shelf strip (or the top-right corner of the
+  // maintenance overlay). The threshold was 5 on the machid badge; raised
+  // and moved because random customers fiddling with the badge were
+  // accidentally landing on the PIN screen.
   final List<DateTime> _serviceTaps = [];
 
   /// Two-stage idle behaviour:
@@ -750,7 +751,7 @@ class _MaintenanceOverlay extends StatelessWidget {
 
   /// Forwarded to a small hidden hit-area in the top-right corner.
   /// Used to be the whole overlay — but customers were triggering
-  /// 5-tap-to-service-mode by accident while complaining about the
+  /// 10-tap-to-service-mode by accident while complaining about the
   /// dead screen. Now only that corner counts.
   final VoidCallback onServiceTap;
 
@@ -760,7 +761,7 @@ class _MaintenanceOverlay extends StatelessWidget {
     return Positioned.fill(
       // No outer GestureDetector — the overlay itself swallows hits via
       // its opaque Container colour, customers can't accidentally
-      // dismiss / trigger anything by tapping the body. The 5-tap
+      // dismiss / trigger anything by tapping the body. The 10-tap
       // service-entry shortcut lives in a 96-dp invisible square in
       // the top-right corner (sized so the operator can hit it
       // confidently with a finger).
@@ -769,7 +770,7 @@ class _MaintenanceOverlay extends StatelessWidget {
       // instructions. The 800 ms init probe + USB-attach listener in
       // BoardClient handle the dialog automatically; surfacing it on
       // the customer-facing screen looks broken and invites curious
-      // tapping. Operator path: top-right 5-tap → service mode →
+      // tapping. Operator path: top-right 10-tap → service mode →
       // Плата for diagnostics.
       child: Stack(
         children: [
