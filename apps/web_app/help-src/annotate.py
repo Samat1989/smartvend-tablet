@@ -84,6 +84,10 @@ RINGS = {
 # То же самое прямоугольником — для строк меню, плиток и кнопок, которым овал
 # не идёт. image -> [(x0, y0, x1, y1)]
 BOXES = {
+    # Вход в сервисный режим: невидимый угол 96×96 на оверлее «Технический
+    # перерыв» и подпись «полки» на витрине.
+    'tablet-entry-offline.png': [(704, 4, 796, 96)],
+    'tablet-entry-home.png': [(1110, 638, 1186, 680)],
     'delete_factory_app/main-screen.png': [(438, 10, 620, 48)],
     'delete_factory_app/password-screen.png': [(16, 402, 612, 502), (468, 618, 612, 824)],
     'delete_factory_app/choose_service-menu.png': [(330, 272, 444, 426)],
