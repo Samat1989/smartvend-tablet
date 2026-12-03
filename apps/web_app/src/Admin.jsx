@@ -753,7 +753,7 @@ export default function Admin() {
         image_url: editingCatalog.image_url || null,
         emoji: editingCatalog.emoji || null,
         category_id: editingCatalog.category_id || null,
-        volume_ml: editingCatalog.volume_ml === '' || editingCatalog.volume_ml == null ? null : Number(editingCatalog.volume_ml),
+        volume_ml: editingCatalog.volume_ml === '' || editingCatalog.volume_ml == null || !Number.isFinite(Number(editingCatalog.volume_ml)) ? null : Math.round(Number(editingCatalog.volume_ml)),
         description: editingCatalog.description || null,
         is_draft: !!editingCatalog.is_draft,
       };

@@ -407,8 +407,10 @@ function App() {
       // link remains as a manual retry when the user returns to our tab.
       window.location.href = data.paymentUrl;
     } catch (err) {
+      // Покупателю — одна короткая фраза; текст ответа шлюза/функции только в консоль.
+      console.error('checkout failed:', err);
       setPaymentStatus('error');
-      setErrorMessage(err.message);
+      setErrorMessage(t('payment_failed_generic'));
     }
   };
 

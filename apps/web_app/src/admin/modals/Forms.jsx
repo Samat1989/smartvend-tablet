@@ -304,7 +304,7 @@ export function CatalogEditModal({ value, onChange, categories, uploading, savin
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <Field label={t('volume_ml')} type="number" inputMode="numeric" placeholder="500" value={p.volume_ml ?? ''} onChange={e => set({ volume_ml: e.target.value })} />
+          <Field label={t('volume_ml')} type="number" step="1" min="0" inputMode="numeric" placeholder="500" value={p.volume_ml ?? ''} onChange={e => set({ volume_ml: e.target.value })} />
           <Field label={t('emoji_fallback')} placeholder="🥤" maxLength={4} value={p.emoji || ''} onChange={e => set({ emoji: e.target.value })} />
         </div>
 
