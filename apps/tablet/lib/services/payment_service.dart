@@ -262,7 +262,6 @@ class PaymentService {
     final buf = StringBuffer();
     buf.writeln('Request:');
     body.forEach((k, v) => buf.writeln('  $k = $v'));
-    buf.writeln('Secret used: ${_redact(secret)}');
     if (resp != null) {
       buf.writeln('---');
       buf.writeln('HTTP ${resp.statusCode}');

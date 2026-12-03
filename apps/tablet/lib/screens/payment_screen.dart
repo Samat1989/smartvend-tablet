@@ -49,7 +49,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
   bool _checking = false;
   _State _state = _State.creating;
   String _statusMsg = '';
-  String? _statusDetails;
   Timer? _pollTimer;
   Timer? _overallTimer;
   /// Rebuilds the screen once a second so the visible countdown digits
@@ -96,7 +95,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
     setState(() {
       _state = _State.creating;
       _statusMsg = '';
-      _statusDetails = null;
       _checking = false;
       _standalone = context.read<BoardClient>().isStandaloneLock;
     });
@@ -173,11 +171,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
       setState(() {
         _state = _State.failed;
         _statusMsg = context.read<Strings>().t(key);
-        _statusDetails = switch (e) {
-          PaymentException(:final details) => details,
-          OrderException(:final details) => details,
-          _ => null,
-        };
       });
     }
   }
@@ -400,7 +393,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       s: s,
                       expired: _state == _State.expired,
                       message: _statusMsg,
-                      details: _statusDetails,
                       onRetry: _startFlow,
                     ),
                     ],
@@ -732,14 +724,12 @@ class _FailedView extends StatelessWidget {
     required this.s,
     required this.expired,
     required this.message,
-    required this.details,
     required this.onRetry,
   });
 
   final Strings s;
   final bool expired;
   final String message;
-  final String? details;
   final VoidCallback onRetry;
 
   @override
@@ -807,36 +797,6 @@ class _FailedView extends StatelessWidget {
               fontSize: 13,
               color: AppColors.iosGray,
             ),
-          ),
-        ],
-        if (details != null && details!.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          ExpansionTile(
-            title: Text(context.read<Strings>().t('details_more'),
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.iosBlack,
-                )),
-            tilePadding: EdgeInsets.zero,
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.iosBackground,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: SelectableText(
-                  details!,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 11,
-                    color: AppColors.iosBlack,
-                  ),
-                ),
-              ),
-            ],
           ),
         ],
         const SizedBox(height: 20),
