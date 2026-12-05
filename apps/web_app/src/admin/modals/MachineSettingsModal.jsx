@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, Link2, Loader2, Unlink as LinkOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '../../supabaseClient';
+import { errText } from '../lib/net';
 import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { inputCls } from '../ui/Field';
@@ -78,7 +79,7 @@ export default function MachineSettingsModal({ market, rtLive, rtState, onClose,
     setError(null);
     const { data, error: err } = await supabase.rpc('create_pair_code', { p_machid: market.id });
     setBusy(false);
-    if (err) setError(err.message);
+    if (err) setError(errText(t, err, 'action_failed'));
     else setCode(data);
   }
 
@@ -92,7 +93,7 @@ export default function MachineSettingsModal({ market, rtLive, rtState, onClose,
     setSecMsg(null);
     const { error: err } = await supabase.rpc('set_open_seconds', { p_machid: market.id, p_seconds: n });
     setSavingSec(false);
-    if (err) { setSecMsg({ ok: false, text: err.message }); return; }
+    if (err) { setSecMsg({ ok: false, text: errText(t, err, 'action_failed') }); return; }
     setOpenSec(String(n));
     setSecMsg({ ok: true, text: t('open_seconds_saved') });
     onRefresh?.();

@@ -5,9 +5,28 @@ import ReactDOM from 'react-dom/client'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/lexend'
 import './index.css'
-import './i18n'
+import i18n from './i18n'
 
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+
+// Исключение при рендере не должно оставлять белый экран — особенно на витрине
+// посреди оплаты. Хранимый платёж остаётся в localStorage и подхватится после перезагрузки.
+class ErrorBoundary extends React.Component {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(err) { console.error('render crashed:', err) }
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, textAlign: 'center', fontFamily: 'system-ui, sans-serif' }}>
+        <h2 style={{ margin: 0 }}>{i18n.t('app_crashed_title')}</h2>
+        <button type="button" onClick={() => window.location.reload()} style={{ minHeight: 48, padding: '0 24px', border: 0, borderRadius: 10, background: '#2563eb', color: '#fff', fontWeight: 700, fontSize: 16 }}>
+          {i18n.t('app_crashed_retry')}
+        </button>
+      </div>
+    )
+  }
+}
 
 // A single deployment serves both surfaces — no separate storefront project:
 //   /admin        — operator admin panel (default landing)
@@ -32,6 +51,7 @@ function RouteLoading() {
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
+    <ErrorBoundary>
     <BrowserRouter>
       <Suspense fallback={<RouteLoading />}>
         <Routes>
@@ -42,5 +62,6 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         </Routes>
       </Suspense>
     </BrowserRouter>
+    </ErrorBoundary>
   </React.StrictMode>,
 )

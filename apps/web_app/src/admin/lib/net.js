@@ -80,3 +80,22 @@ export async function deleteRow(table, id, rpcName) {
   const { data: count, error: rpcError } = await supabase.rpc(rpcName, { p_id: id });
   return { error: rpcError, deleted: rpcError ? 0 : (count ?? 0) };
 }
+
+/**
+ * Короткий безопасный текст ошибки для пользователя: «<что не вышло>: <причина>».
+ * Причина — только из известного набора кодов (сеть, дубль, занято, нет прав,
+ * лимит запросов). Сырой err.message не показываем никогда: в нём бывают имена
+ * таблиц, constraint'ов, SQL-детали и тексты шлюзов. Подробности — в консоль.
+ */
+export function errText(t, err, prefixKey) {
+  if (err) console.error(`${prefixKey}:`, err);
+  const status = err?.status ?? err?.context?.status;
+  let reason = null;
+  if (isNetworkFailure(err)) reason = 'err_reason_network';
+  else if (err?.code === '23505') reason = 'err_reason_duplicate';
+  else if (err?.code === '23503') reason = 'err_reason_in_use';
+  else if (err?.code === '42501' || err?.code === 'PGRST301' || status === 401 || status === 403) reason = 'err_reason_denied';
+  else if (status === 429) reason = 'err_reason_rate';
+  const head = t(prefixKey);
+  return reason ? `${head}: ${t(reason)}` : head;
+}

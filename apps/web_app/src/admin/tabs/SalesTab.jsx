@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Download, Receipt, RefreshCw, RotateCcw, ShoppingBag, TrendingUp, Wallet } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '../../supabaseClient';
+import { errText } from '../lib/net';
 import { Button, IconButton } from '../ui/Button';
 import { KpiCard, PageHeader } from '../ui/Card';
 import { Segmented } from '../ui/Chips';
@@ -112,7 +113,7 @@ export default function SalesTab({ markets, categories, showToast, onConfirm }) 
       tone: 'primary',
       onYes: async () => {
         const { error } = await supabase.rpc('restore_sale_stock', { p_sale_id: sale.id });
-        if (error) { showToast(error.message, 'error'); return; }
+        if (error) { console.error('restore_sale_stock:', error); showToast(t('action_failed'), 'error'); return; }
         showToast(t('stock_restored'));
         load();
       },
@@ -127,7 +128,7 @@ export default function SalesTab({ markets, categories, showToast, onConfirm }) 
       const stamp = new Date().toISOString().slice(0, 10);
       downloadText(csv, `microvend-sales-${market === 'all' ? 'all' : market}-${stamp}.csv`);
     } catch (err) {
-      showToast(`${t('csv_error')}: ${err.message}`, 'error');
+      showToast(errText(t, err, 'csv_error'), 'error');
     } finally {
       setExporting(false);
     }

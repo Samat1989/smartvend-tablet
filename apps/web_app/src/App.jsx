@@ -110,6 +110,30 @@ function FullScreenNotice({ icon: Icon, children }) {
   );
 }
 
+// Корзина хранит снимок товара. После обновления каталога подтягиваем цену,
+// обрезаем количество по остатку и выкидываем позиции, которых больше нет.
+function reconcileCart(cart, items) {
+  const byId = new Map(items.map(i => [i.id, i]));
+  let changed = false;
+  const next = {};
+  for (const [id, line] of Object.entries(cart)) {
+    const fresh = byId.get(line.id);
+    if (!fresh || fresh.stock <= 0) { changed = true; continue; }
+    const count = Math.min(line.count, fresh.stock);
+    if (count !== line.count || fresh.price !== line.price) changed = true;
+    next[id] = { ...fresh, count };
+  }
+  return changed ? next : cart;
+}
+
+// Цена без хвоста .00, но с дробной частью, если она есть (сомы).
+const fmt = (n) => (Number.isInteger(n) ? String(n) : (Math.round(n * 100) / 100).toFixed(2));
+
+// Окно оплаты у провайдера — 1 минута. Заказ старше окна + запас на сеть
+// при возобновлении не воскрешаем.
+const PAY_WINDOW_MS = 60 * 1000;
+const RESUME_MAX_AGE_MS = PAY_WINDOW_MS + 60 * 1000;
+
 function App() {
   const { t, i18n } = useTranslation();
   const [items, setItems] = useState([]);
@@ -138,8 +162,12 @@ function App() {
   const [marketToken, setMarketToken] = useState(null);          // unguessable QR token — the real key
   const pollingRef = useRef(null);
   const timeoutRef = useRef(null);
+  const pollBusyRef = useRef(false);
+  const paymentStatusRef = useRef('idle');
 
   const [categories, setCategories] = useState([]);
+  const [currency, setCurrency] = useState('₸');
+  paymentStatusRef.current = paymentStatus;
 
   const getCategoryName = (cat) => {
     const lang = (i18n.resolvedLanguage || i18n.language || 'ru').slice(0, 2);
@@ -180,15 +208,15 @@ function App() {
     if (saved) {
       try {
         const p = JSON.parse(saved);
-        // Only resume a payment that is recent (<15 min) AND for the machine
+        // Only resume a payment that is recent (окно оплаты + запас) AND for the machine
         // just scanned — otherwise a fresh scan would resurrect an old cart.
-        const fresh = p.ts && (Date.now() - p.ts < 15 * 60 * 1000);
+        const fresh = p.ts && (Date.now() - p.ts < RESUME_MAX_AGE_MS);
         const sameMarket = String(p.token) === String(urlToken);
         if (fresh && sameMarket) {
           setCart(p.savedCart);
           setPaymentStatus('awaiting_payment');
           setIsCartOpen(true);
-          startPaymentPolling(p.token, p.orderid);
+          startPaymentPolling(p.token, p.orderid, p.ts);
         } else {
           localStorage.removeItem('micromart_pending_payment');
         }
@@ -196,7 +224,9 @@ function App() {
         localStorage.removeItem('micromart_pending_payment');
       }
     }
-  }, [i18n.language]);
+    // Только при монтировании: переключение языка не должно перезапускать
+    // загрузку каталога и поллинг оплаты.
+  }, []);
 
   // Баг #4: очищаем interval и timeout при размонтировании компонента
   useEffect(() => {
@@ -253,11 +283,12 @@ function App() {
         if (cached) {
           const sf = JSON.parse(cached);
           setItems(sf.items || []);
+          if (sf.currency) setCurrency(sf.currency);
           if (sf.machid) setCurrentMarketId(sf.machid);
           if (sf.name) setMarketInfo({ name: sf.name, kind: sf.kind });
           hadCache = true;
         }
-      } catch (_) {}
+      } catch (e) { console.warn('storefront cache read failed:', e); }
     }
     if (!hadCache) setLoading(true);
     setStorefrontError(null);
@@ -273,14 +304,20 @@ function App() {
         setItems([]);
         setMarketInfo(null);
         setCurrentMarketId(null);
-        if (cacheKey) { try { localStorage.removeItem(cacheKey); } catch (_) {} }
+        if (cacheKey) { try { localStorage.removeItem(cacheKey); } catch { /* storage недоступен */ } }
         return;
       }
       setItems(data.items || []);
+      setCurrency(data.currency || '₸');
+      // Свежий каталог — свежие цены и остатки в корзине (кроме момента оплаты:
+      // там корзина уже стала заказом).
+      if (paymentStatusRef.current !== 'awaiting_payment' && paymentStatusRef.current !== 'processing') {
+        setCart(prev => reconcileCart(prev, data.items || []));
+      }
       checkMachineOnline(token);
       setCurrentMarketId(data.machid);
       setMarketInfo({ name: data.name, kind: data.kind });
-      if (cacheKey) { try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch (_) {} }
+      if (cacheKey) { try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch { /* storage недоступен */ } }
     } catch (error) {
       console.error('Error fetching storefront:', error.message);
       // A cached catalog is better than an error screen: the customer can still
@@ -307,7 +344,8 @@ function App() {
       const existing = prev[productId];
       if (!existing) return prev;
       if (existing.count > 1) return { ...prev, [productId]: { ...existing, count: existing.count - 1 } };
-      const { [productId]: _, ...rest } = prev;
+      const rest = { ...prev };
+      delete rest[productId];
       return rest;
     });
   };
@@ -318,7 +356,7 @@ function App() {
     try {
       const { data } = await supabase.functions.invoke('device-online', { body: { token } });
       setMachineOffline(data?.online === false);
-    } catch (_) {}
+    } catch { /* проверка справочная */ }
   }
 
   const stopPolling = () => {
@@ -326,45 +364,61 @@ function App() {
     if (timeoutRef.current) { clearTimeout(timeoutRef.current); timeoutRef.current = null; }
   };
 
-  const startPaymentPolling = (token, orderid) => {
-    stopPolling(); // Баг #5: сбрасываем и interval, и timeout перед новым запуском
+  const finishPayment = (token, status) => {
+    stopPolling();
+    setDoorOpening(false);
+    localStorage.removeItem('micromart_pending_payment');
+    if (status === 'completed') {
+      setPaymentStatus('success');
+      setCart({});
+    } else {
+      setPaymentStatus('error');
+      setErrorMessage(t(status === 'door_failed' ? 'door_failed_desc' : status === 'expired' ? 'payment_expired_desc' : 'payment_timeout'));
+    }
+    fetchStorefront(token); // свежие остатки
+  };
+
+  // Один опрос статуса заказа. Возвращает статус или null при сбое сети.
+  const pollOrder = async (token, orderid) => {
+    if (pollBusyRef.current) return null;   // не наслаиваем запросы на медленной сети
+    pollBusyRef.current = true;
+    try {
+      const { data: status, error } = await supabase.rpc('get_order_status', { p_orderid: orderid });
+      if (error) throw error;
+      // Realtime boards: 'paid' while the door is being opened, then
+      // 'completed' (opened) or 'door_failed'; 'expired' when the payment
+      // window closed unpaid. MQTT boards go straight pending -> completed.
+      if (status === 'paid') setDoorOpening(true);
+      if (status === 'completed' || status === 'door_failed' || status === 'expired') finishPayment(token, status);
+      return status;
+    } catch (err) {
+      console.warn('get_order_status failed:', err?.message || err);
+      return null;
+    } finally {
+      pollBusyRef.current = false;
+    }
+  };
+
+  const startPaymentPolling = (token, orderid, startedAt = Date.now()) => {
+    stopPolling(); // сбрасываем и interval, и timeout перед новым запуском
     // Passive observer: the whole static_qr fleet is ESP32-relay, where the
     // device (via complete-order) is the single capture path — it takes the
     // payment only when the lock opens. The browser must NOT capture; it just
     // reads the status the device set and shows success when the order closes.
-    // If the device is offline the order stays pending → SmartVend auto-refunds
-    // and we hit the timeout below (no money taken without the lock opening).
-    pollingRef.current = setInterval(async () => {
-      try {
-        const { data: status } = await supabase.rpc('get_order_status', { p_orderid: orderid });
-        // Realtime boards: 'paid' while the door is being opened, then
-        // 'completed' (opened) or 'door_failed'; 'expired' when the payment
-        // window closed unpaid. MQTT boards go straight pending -> completed.
-        if (status === 'paid') setDoorOpening(true);
-        if (status === 'completed') {
-          stopPolling();
-          setDoorOpening(false);
-          localStorage.removeItem('micromart_pending_payment');
-          setPaymentStatus('success');
-          setCart({});
-          fetchStorefront(token); // refresh stock for this machine
-        } else if (status === 'door_failed' || status === 'expired') {
-          stopPolling();
-          setDoorOpening(false);
-          localStorage.removeItem('micromart_pending_payment');
-          setPaymentStatus('error');
-          setErrorMessage(t(status === 'door_failed' ? 'door_failed_desc' : 'payment_expired_desc'));
-          fetchStorefront(token);
-        }
-      } catch (err) {}
-    }, 4000);
-    // Баг #5: сохраняем ref таймаута чтобы можно было его сбросить
-    timeoutRef.current = setTimeout(() => {
-      stopPolling();
-      localStorage.removeItem('micromart_pending_payment');
-      setPaymentStatus('error');
-      setErrorMessage(t('payment_timeout'));
-    }, 5 * 60 * 1000);
+    pollOrder(token, orderid);   // сразу, не ждём первый тик (важно при возобновлении)
+    pollingRef.current = setInterval(() => pollOrder(token, orderid), 4000);
+    // Окно считаем от создания заказа, а не от загрузки страницы.
+    const left = Math.max(1000, PAY_WINDOW_MS - (Date.now() - startedAt));
+    timeoutRef.current = setTimeout(async () => {
+      // Последняя проверка: если замок уже открывается ('paid'), это не таймаут.
+      const status = await pollOrder(token, orderid);
+      if (status === 'paid') {
+        timeoutRef.current = setTimeout(() => finishPayment(token, 'timeout'), 60 * 1000);
+        return;
+      }
+      if (status === 'completed' || status === 'door_failed' || status === 'expired') return;
+      finishPayment(token, 'timeout');
+    }, left);
   };
 
   const handleCheckout = async () => {
@@ -383,7 +437,7 @@ function App() {
       if (error || !data?.paymentUrl) {
         // Surface the function's real error (e.g. the SmartVend gateway message).
         let reason = error?.message;
-        try { reason = (await error?.context?.json())?.error || reason; } catch (_) {}
+        try { reason = (await error?.context?.json())?.error || reason; } catch { /* не JSON */ }
         if (reason === 'offline') {
           // Not an error screen: the same short «machine is offline» notice the
           // storefront shows up front, with its «check again» link.
@@ -413,6 +467,13 @@ function App() {
       setErrorMessage(t('payment_failed_generic'));
     }
   };
+
+  // Выбранная категория пропала после обновления каталога — вернуться ко «всем».
+  useEffect(() => {
+    if (selectedCategory !== 'All' && items.length && !items.some(i => i.category_id === selectedCategory)) {
+      setSelectedCategory('All');
+    }
+  }, [items, selectedCategory]);
 
   const cartTotal = Object.values(cart).reduce((s, i) => s + (i.price * i.count), 0);
   const cartItemCount = Object.values(cart).reduce((s, i) => s + i.count, 0);
@@ -481,6 +542,14 @@ function App() {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-20 sm:pt-24 pb-32">
+        {machineOffline && (
+          <Alert tone="warning" icon={WifiOff} title={t('machine_offline_title')}>
+            <button type="button" onClick={() => checkMachineOnline(marketToken)} className="mt-1.5 font-bold underline underline-offset-2">
+              {t('machine_offline_retry')}
+            </button>
+          </Alert>
+        )}
+
         {/* Search */}
         <div className="relative max-w-md mb-4">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={18} />
@@ -561,7 +630,7 @@ function App() {
 
                   <div className="mt-auto flex items-center justify-between gap-2 mb-2.5">
                     <p className="font-extrabold text-ink text-[18px] leading-none whitespace-nowrap">
-                      {item.price.toFixed(0)} <span className="text-[13px] font-bold text-slate-500">₸</span>
+                      {fmt(item.price)} <span className="text-[13px] font-bold text-slate-500">{currency}</span>
                     </p>
                     <span className="inline-flex items-center gap-1 text-[12px] font-semibold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full whitespace-nowrap">
                       <Package size={12} /> {item.stock - count}
@@ -613,7 +682,7 @@ function App() {
                   <span className="font-bold text-[15px]">{cartItemCount} {t('items')}</span>
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="font-extrabold text-[18px]">{cartTotal} ₸</span>
+                  <span className="font-extrabold text-[18px]">{fmt(cartTotal)} {currency}</span>
                   <ChevronRight size={18} />
                 </span>
               </button>
@@ -661,7 +730,7 @@ function App() {
                             onPlus={() => addToCart(item)}
                             plusDisabled={(items.find(i => i.id === item.id)?.stock ?? 0) <= item.count}
                           />
-                          <span className="font-extrabold text-ink whitespace-nowrap">{item.price * item.count} ₸</span>
+                          <span className="font-extrabold text-ink whitespace-nowrap">{fmt(item.price * item.count)} {currency}</span>
                         </div>
                       </div>
                     </div>
@@ -705,7 +774,7 @@ function App() {
                 <div className="flex justify-between items-center gap-4">
                   <div className="shrink-0">
                     <p className="text-[11px] font-bold text-slate-500 uppercase tracking-[0.12em]">{t('total')}</p>
-                    <p className="text-[26px] font-extrabold text-ink leading-tight">{cartTotal} <span className="text-[15px] text-slate-500">₸</span></p>
+                    <p className="text-[26px] font-extrabold text-ink leading-tight">{fmt(cartTotal)} <span className="text-[15px] text-slate-500">{currency}</span></p>
                   </div>
                   <button
                     type="button"

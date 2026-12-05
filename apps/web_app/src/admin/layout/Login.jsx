@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '../../supabaseClient';
+import { errText } from '../lib/net';
 import { Button } from '../ui/Button';
 import { Field, PasswordInput } from '../ui/Field';
 import { LANGS, Logo } from './Shell';
@@ -19,7 +20,7 @@ export default function Login({ onError }) {
     e.preventDefault();
     setBusy(true);
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-    if (error) onError(`${t('login_error')}: ${error.message}`);
+    if (error) onError(errText(t, error, 'login_error'));
     setBusy(false);
   }
 

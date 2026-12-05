@@ -19,7 +19,7 @@ import {
   AddDeviceModal, CatalogEditModal, CatalogPickerModal, CategoryManagerModal, CropperModal,
   InventoryEditModal, NewUserModal, PasswordModal, RenameModal, TransferModal,
 } from './admin/modals/Forms';
-import { deleteRow, isNetworkFailure, patchRow } from './admin/lib/net';
+import { deleteRow, isNetworkFailure, patchRow, errText } from './admin/lib/net';
 import { CELL_MAX, CELL_MIN, currencyOf, kindLabel, machineName, nextFreeCellNumber, parseLayout } from './admin/lib/machines';
 import { LIBRARY_BASE, getCroppedImg, prepareForCrop } from './admin/lib/photo';
 
@@ -339,6 +339,7 @@ export default function Admin() {
     .join(',');
   useEffect(() => {
     if (!rtTopicsKey) { setRtOnline({}); return undefined; }
+    const timers = [];
     const channels = rtTopicsKey.split(',').map((entry) => {
       const [machid, topic, deviceId] = entry.split(':');
       const ch = supabase.channel(`dev:${topic}`, { config: { presence: { key: '' } } });
@@ -357,10 +358,10 @@ export default function Admin() {
       };
       ch.on('presence', { event: 'sync' }, update);
       // An empty channel may never sync; settle it to "offline" after a beat.
-      ch.subscribe((st) => { if (st === 'SUBSCRIBED') setTimeout(update, 2000); });
+      ch.subscribe((st) => { if (st === 'SUBSCRIBED') timers.push(setTimeout(update, 2000)); });
       return ch;
     });
-    return () => { channels.forEach((ch) => supabase.removeChannel(ch)); };
+    return () => { timers.forEach(clearTimeout); channels.forEach((ch) => supabase.removeChannel(ch)); };
   }, [rtTopicsKey]);
 
   const rtLiveOf = (m) => (m?.rt ? (m.id in rtOnline ? !!rtOnline[m.id] : null) : undefined);
@@ -374,7 +375,8 @@ export default function Admin() {
       const text = t(`ota_${s}`, { ver: data?.ver ?? '', defaultValue: String(s) });
       return { ok: s === 'current' || s === 'updating', text };
     } catch (e) {
-      return { ok: false, text: (e && e.message) || String(e) };
+      console.error('device-ota:', e);
+      return { ok: false, text: errText(t, e, 'action_failed') };
     }
   }
 
@@ -389,7 +391,8 @@ export default function Admin() {
       else if (data?.opened === false) showToast(t('service_open_lock_failed'), 'error');
       else showToast(t('service_open_sent_offline'), 'error');
     } catch (e) {
-      showToast(`${t('service_open_failed')}: ${(e && e.message) || e}`, 'error');
+      console.error('service-open-request:', e);
+      showToast(t('service_open_failed'), 'error');
     } finally {
       setServiceOpening(null);
     }
@@ -404,7 +407,7 @@ export default function Admin() {
       tone: 'danger',
       onYes: async () => {
         const { error } = await supabase.rpc('unpair_device', { p_machid: market.id });
-        if (error) { showToast(error.message, 'error'); return; }
+        if (error) { console.error('unpair_device:', error); showToast(t('action_failed'), 'error'); return; }
         showToast(t('pair_board_unpaired'));
         setPairMarket(null);
         fetchMarkets();
@@ -431,7 +434,7 @@ export default function Admin() {
           await fetchMarkets();
           showToast(t('tablet_released'));
         } catch (err) {
-          showToast(`${t('tablet_release_error')}: ${err.message}`, 'error');
+          showToast(errText(t, err, 'tablet_release_error'), 'error');
         }
       },
     });
@@ -455,7 +458,7 @@ export default function Admin() {
       if (isSuperadmin && adminDevices) fetchAdminDevices();
       showToast(t('device_renamed'));
     } catch (err) {
-      showToast(`${t('device_rename_error')}: ${err.message}`, 'error');
+      showToast(errText(t, err, 'device_rename_error'), 'error');
     }
   }
 
@@ -464,7 +467,9 @@ export default function Admin() {
   const isScreenMarket = selectedMarket?.kind === 'micromarket_screen';
   const selectedMarketLayout = useMemo(() => parseLayout(selectedMarket?.layout_json), [selectedMarket?.layout_json]);
 
+  const productsReq = useRef(0);
   async function fetchProducts(marketId) {
+    const reqId = ++productsReq.current;
     setInventoryLoading(true);
     try {
       // Pull the joined products row so the list can display the canonical
@@ -474,13 +479,15 @@ export default function Admin() {
         .select('*, products(id,name,image_url,emoji,category_id,volume_ml,is_draft)')
         .eq('micromarket_id', marketId);
       if (error) throw error;
+      if (reqId !== productsReq.current) return;   // ответ устарел: уже открыта другая машина
       setProducts(data || []);
     } catch (err) {
+      if (reqId !== productsReq.current) return;
       console.error('Error fetching products:', err);
       if (await handleAuthFailure(err)) return;
       showToast(t('inventory_load_error'), 'error');
     } finally {
-      setInventoryLoading(false);
+      if (reqId === productsReq.current) setInventoryLoading(false);
     }
   }
 
@@ -622,7 +629,7 @@ export default function Admin() {
         return;
       }
       showToast(
-        isNetworkFailure(err) ? t('network_save_error') : `${t('save_product_error')}: ${err.message || JSON.stringify(err)}`,
+        isNetworkFailure(err) ? t('network_save_error') : errText(t, err, 'save_product_error'),
         'error',
       );
     } finally {
@@ -649,7 +656,7 @@ export default function Admin() {
       if (await handleAuthFailure(err)) return;
       // Take our guess back out; a no-op if the operator has left the machine.
       setProducts((prev) => prev.map((x) => (x.id === p.id ? { ...x, stock: Math.max(0, (x.stock ?? 0) - delta) } : x)));
-      showToast(isNetworkFailure(err) ? t('stock_adjust_network_error') : `${t('stock_adjust_error')}: ${err.message || ''}`, 'error');
+      showToast(isNetworkFailure(err) ? t('stock_adjust_network_error') : errText(t, err, 'stock_adjust_error'), 'error');
     }
   }
 
@@ -667,7 +674,7 @@ export default function Admin() {
           fetchProducts(selectedMarketId);
         } catch (err) {
           console.error('Delete inventory error:', err);
-          showToast(t('delete_error') + ': ' + err.message, 'error');
+          showToast(errText(t, err, 'delete_error'), 'error');
         }
       },
     });
@@ -686,7 +693,7 @@ export default function Admin() {
       showToast(t('category_added'));
       return true;
     } catch (err) {
-      showToast(`${t('save_error')}: ${err.message}`, 'error');
+      showToast(errText(t, err, 'save_error'), 'error');
       return false;
     }
   }
@@ -782,7 +789,7 @@ export default function Admin() {
       console.error('Save catalog error:', err);
       // The dialog stays open with everything typed in — Save can be pressed
       // again without retyping anything.
-      showToast(isNetworkFailure(err) ? t('network_save_error') : `${t('save_error')}: ${err.message}`, 'error');
+      showToast(isNetworkFailure(err) ? t('network_save_error') : errText(t, err, 'save_error'), 'error');
     } finally {
       setSavingCatalog(false);
     }
@@ -795,7 +802,7 @@ export default function Admin() {
       showToast(p.is_archived ? t('restored') : t('archived_toast'));
       fetchCatalogProducts();
     } catch (err) {
-      showToast(t('save_error') + ': ' + err.message, 'error');
+      showToast(errText(t, err, 'save_error'), 'error');
     }
   }
 
@@ -806,7 +813,7 @@ export default function Admin() {
       showToast(t('published'));
       fetchCatalogProducts();
     } catch (err) {
-      showToast(t('save_error') + ': ' + err.message, 'error');
+      showToast(errText(t, err, 'save_error'), 'error');
     }
   }
 
@@ -828,7 +835,7 @@ export default function Admin() {
           console.error('Delete catalog product error:', err);
           // 23503 = still referenced by inventory (ON DELETE RESTRICT) — the one
           // failure an operator can act on, so name it.
-          showToast(err.code === '23503' ? t('delete_catalog_in_use') : `${t('delete_catalog_failed')}: ${err.message}`, 'error');
+          showToast(err.code === '23503' ? t('delete_catalog_in_use') : errText(t, err, 'delete_catalog_failed'), 'error');
         }
       },
     });
@@ -910,7 +917,7 @@ export default function Admin() {
       closeCropper();
     } catch (err) {
       console.error('Error uploading image:', err);
-      showToast(`${t('photo_upload_error')}: ${err.message || JSON.stringify(err)}`, 'error');
+      showToast(errText(t, err, 'photo_upload_error'), 'error');
     } finally {
       setUploadingImage(false);
     }
@@ -924,7 +931,7 @@ export default function Admin() {
       setUsers(data?.users || []);
     } catch (err) {
       console.error('Error fetching users:', err);
-      showToast(`${t('users_load_error')}: ${err.message}`, 'error');
+      showToast(errText(t, err, 'users_load_error'), 'error');
       setUsers([]);
     } finally {
       setUsersLoading(false);
@@ -939,7 +946,7 @@ export default function Admin() {
       setAdminOwners(data?.owners || []);
     } catch (err) {
       console.error('Error fetching devices:', err);
-      showToast(`${t('devices_load_error')}: ${err.message}`, 'error');
+      showToast(errText(t, err, 'devices_load_error'), 'error');
       setAdminDevices([]);
     } finally {
       setDevicesLoading(false);
@@ -963,7 +970,7 @@ export default function Admin() {
     } catch (err) {
       // The function answers 409 with the gotrue wording for a taken email.
       const taken = /already/i.test(err.message || '');
-      showToast(taken ? t('user_email_taken') : `${t('user_create_error')}: ${err.message}`, 'error');
+      showToast(taken ? t('user_email_taken') : errText(t, err, 'user_create_error'), 'error');
     } finally {
       setUserSaving(false);
     }
@@ -978,7 +985,7 @@ export default function Admin() {
       setPwdTarget(null);
       showToast(t('password_changed'));
     } catch (err) {
-      showToast(`${t('password_change_error')}: ${err.message}`, 'error');
+      showToast(errText(t, err, 'password_change_error'), 'error');
     } finally {
       setUserSaving(false);
     }
@@ -1000,7 +1007,7 @@ export default function Admin() {
         } catch (err) {
           if (err.code === 'has_machines') showToast(t('user_err_has_machines', { count: err.details?.machines ?? 0 }), 'error');
           else if (err.code === 'cannot_delete_self') showToast(t('user_err_cannot_delete_self'), 'error');
-          else showToast(`${t('user_delete_error')}: ${err.message}`, 'error');
+          else showToast(errText(t, err, 'user_delete_error'), 'error');
         }
       },
     });
@@ -1051,7 +1058,7 @@ export default function Admin() {
       showToast(`${t('device_transferred')} → ${data?.owner_email ?? to.email}`);
     } catch (err) {
       if (err.code === 'has_pending_orders') showToast(t('device_del_pending'), 'error');
-      else showToast(`${t('device_transfer_error')}: ${err.message}`, 'error');
+      else showToast(errText(t, err, 'device_transfer_error'), 'error');
     } finally {
       setTransferring(false);
     }
@@ -1088,7 +1095,7 @@ export default function Admin() {
         showToast(t('device_kind_changed'));
       }
     } catch (err) {
-      showToast(`${t('device_kind_error')}: ${err.message}`, 'error');
+      showToast(errText(t, err, 'device_kind_error'), 'error');
     }
   }
 
@@ -1106,7 +1113,7 @@ export default function Admin() {
         showToast(t('device_deleted'));
       } catch (err) {
         if (err.code === 'has_pending_orders') { showToast(t('device_del_pending'), 'error'); return; }
-        showToast(`${t('device_delete_error')}: ${err.message}`, 'error');
+        showToast(errText(t, err, 'device_delete_error'), 'error');
       }
     };
     setConfirmAction({
@@ -1151,7 +1158,7 @@ export default function Admin() {
         return;
       }
       const key = DEVICE_CLAIM_ERRORS[err.code];
-      showToast(key ? t(key) : `${t('device_add_error')}: ${err.message}`, 'error');
+      showToast(key ? t(key) : errText(t, err, 'device_add_error'), 'error');
     } finally {
       setDeviceSaving(false);
     }
