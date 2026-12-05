@@ -167,6 +167,7 @@ function App() {
   const pollingRef = useRef(null);
   const timeoutRef = useRef(null);
   const pollBusyRef = useRef(false);
+  const autoResetRef = useRef(null);
   const paymentStatusRef = useRef('idle');
 
   const [categories, setCategories] = useState([]);
@@ -237,6 +238,7 @@ function App() {
     return () => {
       if (pollingRef.current) clearInterval(pollingRef.current);
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      if (autoResetRef.current) clearTimeout(autoResetRef.current);
     };
   }, []);
 
@@ -368,6 +370,22 @@ function App() {
     if (timeoutRef.current) { clearTimeout(timeoutRef.current); timeoutRef.current = null; }
   };
 
+  // Время вышло, а покупатель не оплатил: сообщение висит несколько секунд,
+  // затем шторка закрывается, корзина и ошибка очищаются. Деньги тут не списаны,
+  // поэтому сбрасывать безопасно (door_failed сюда не попадает: там платёж прошёл).
+  const AUTO_RESET_MS = 10 * 1000;
+  const scheduleAutoReset = () => {
+    clearTimeout(autoResetRef.current);
+    autoResetRef.current = setTimeout(() => {
+      if (paymentStatusRef.current !== 'error') return;   // уже что-то другое — не трогаем
+      setCart({});
+      setIsCartOpen(false);
+      setPaymentData(null);
+      setErrorMessage('');
+      setPaymentStatus('idle');
+    }, AUTO_RESET_MS);
+  };
+
   const finishPayment = (token, status) => {
     stopPolling();
     setDoorOpening(false);
@@ -378,6 +396,7 @@ function App() {
     } else {
       setPaymentStatus('error');
       setErrorMessage(t(status === 'door_failed' ? 'door_failed_desc' : status === 'expired' ? 'payment_expired_desc' : 'payment_timeout'));
+      if (status === 'expired' || status === 'timeout') scheduleAutoReset();
     }
     fetchStorefront(token); // свежие остатки
   };
@@ -432,6 +451,7 @@ function App() {
       setErrorMessage(t('sf_no_machine'));
       return;
     }
+    clearTimeout(autoResetRef.current);   // новая попытка — старый автосброс не нужен
     setPaymentStatus('processing');
     try {
       const items = Object.values(cart).map(i => ({ id: i.id, count: i.count }));
