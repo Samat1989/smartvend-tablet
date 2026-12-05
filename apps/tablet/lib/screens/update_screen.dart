@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../services/kiosk_bridge.dart';
 import '../services/app_error.dart';
 import '../services/strings.dart';
+import '../services/supabase_api.dart' show SupabaseConfig;
 import '../widgets/error_card.dart';
 import '../services/update_service.dart';
 
@@ -28,8 +29,10 @@ class _UpdateScreenState extends State<UpdateScreen> {
   // not a secret (it already sits on every tablet), so the download needs no
   // auth and the ESP firmware streams can reuse the same scheme later under
   // their own directories.
+  // Хост берётся из SupabaseConfig, чтобы staging-сборка читала манифест
+  // своего проекта, а не прода.
   static const String _manifestUrl =
-      'https://cgvfhtvdtdjsyluhlcbq.supabase.co'
+      '${SupabaseConfig.url}'
       '/storage/v1/object/public/updates/tablet/manifest.json';
 
   final _service = UpdateService(manifestUrl: _manifestUrl);

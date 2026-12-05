@@ -46,7 +46,12 @@ android {
     }
 
     defaultConfig {
-        applicationId = "kz.smartvend.m102_tester"
+        // Для staging-сборки: TABLET_APP_ID=kz.microvend.staging flutter run ...
+        // Тогда тестовое приложение ставится рядом с боевым и не обновляет его.
+        // namespace (пакет кода) остаётся прежним, меняется только id установки.
+        // Без переменной — боевой id, релизы не меняются.
+        applicationId = System.getenv("TABLET_APP_ID")?.takeIf { it.isNotBlank() }
+            ?: "kz.smartvend.m102_tester"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

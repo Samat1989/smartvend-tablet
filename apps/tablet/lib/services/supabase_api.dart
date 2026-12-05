@@ -12,9 +12,21 @@ import '../models/catalog_product.dart';
 import '../models/category.dart';
 import '../models/product.dart';
 
+/// Адрес и публичный ключ Supabase. По умолчанию — прод; для staging-сборки
+/// передаются при запуске (`REF` — ref staging-проекта):
+///   flutter run --dart-define=SUPABASE_URL=https://REF.supabase.co \
+///               --dart-define=SUPABASE_KEY=sb_publishable_...
+/// Релизная сборка без флагов остаётся на проде. Ключ публичный (publishable),
+/// секретный service_role сюда попадать не должен.
 class SupabaseConfig {
-  static const String url = 'https://cgvfhtvdtdjsyluhlcbq.supabase.co';
-  static const String anonKey = 'sb_publishable_84RnaNCrFwxKicybxLGL2w_StEYpHnD';
+  static const String url = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://cgvfhtvdtdjsyluhlcbq.supabase.co',
+  );
+  static const String anonKey = String.fromEnvironment(
+    'SUPABASE_KEY',
+    defaultValue: 'sb_publishable_84RnaNCrFwxKicybxLGL2w_StEYpHnD',
+  );
 }
 
 /// Result of a paired-fetch attempt.
