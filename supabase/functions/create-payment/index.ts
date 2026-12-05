@@ -16,6 +16,12 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+// Клиенту уходит только стабильный код (витрина переводит его сама). Тексты
+// шлюза, имена товаров и детали БД остаются в логах функции.
+class PayError extends Error {
+  constructor(public code: string, detail?: string) { super(detail ?? code); }
+}
+
 async function sign(appkey, randstr, timestamp) {
   const combined = [appkey, randstr, timestamp].sort().join("");
   const buf = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(combined));
@@ -94,7 +100,7 @@ Deno.serve(async (req) => {
   try {
     const { token, marketId, items } = await req.json();
     if (!Array.isArray(items) || items.length === 0) {
-      throw new Error("items are required");
+      throw new PayError("bad_request");
     }
 
     const supabase = createClient(
@@ -112,14 +118,14 @@ Deno.serve(async (req) => {
       ({ data: market, error: mErr } = await supabase
         .from("micromarkets").select("id, secret, open_seconds").eq("id", parseInt(marketId)).single());
     }
-    if (mErr || !market) throw new Error("Market not found");
+    if (mErr || !market) throw new PayError("market_not_found");
     const numericId = market.id;
     const appkey = (market.secret || "").trim();
 
     const ids = items.map((i) => i.id).filter(Boolean);
     const { data: invRows, error: invErr } = await supabase
       .from("inventory").select("id, name, price, stock").in("id", ids).eq("micromarket_id", numericId);
-    if (invErr) throw new Error("inventory lookup failed");
+    if (invErr) throw new PayError("internal", "inventory lookup failed");
     const byId = new Map((invRows ?? []).map((r) => [r.id, r]));
 
     let totalTenge = 0;
@@ -127,14 +133,14 @@ Deno.serve(async (req) => {
     const names = [];
     for (const it of items) {
       const row = byId.get(it.id);
-      if (!row) throw new Error("Товар недоступен в этом аппарате");
+      if (!row) throw new PayError("item_unavailable");
       const qty = Math.max(1, parseInt(it.count) || 1);
-      if ((row.stock ?? 0) < qty) throw new Error(`Недостаточно товара: ${row.name}`);
+      if ((row.stock ?? 0) < qty) throw new PayError("out_of_stock", `out of stock: ${row.name}`);
       totalTenge += Number(row.price) * qty;
       cart.push({ id: row.id, price: Number(row.price), count: qty });
       names.push(row.name);
     }
-    if (totalTenge <= 0) throw new Error("Empty order");
+    if (totalTenge <= 0) throw new PayError("bad_request", "empty order");
     const totalCents = Math.round(totalTenge * 100);
     const orderName = names.join(", ").substring(0, 50) || "Micromart";
 
@@ -189,15 +195,15 @@ Deno.serve(async (req) => {
       clearTimeout(tid);
       const text = await resp.text();
       try { result = JSON.parse(text); }
-      catch { throw new Error(`Bad gateway response: ${text.substring(0, 60)}`); }
+      catch { throw new PayError("gateway_error", `bad gateway response: ${text.substring(0, 60)}`); }
     } catch (e) {
       clearTimeout(tid);
-      if (e.name === "AbortError") throw new Error("Payment gateway timeout");
+      if (e.name === "AbortError") throw new PayError("gateway_timeout");
       throw e;
     }
 
     if (Number(result.code) !== 1) {
-      throw new Error(`SmartVend: ${result.msg || "error"} (code ${result.code})`);
+      throw new PayError("gateway_error", `SmartVend: ${result.msg || "error"} (code ${result.code})`);
     }
     const qrAt = Date.now();
 
@@ -248,8 +254,11 @@ Deno.serve(async (req) => {
     return response;
   } catch (error) {
     await rtChannel?.close();
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 400, headers: { ...cors, "Content-Type": "application/json" },
+    const code = error instanceof PayError ? error.code : "internal";
+    console.error("create-payment failed:", code, error.message);
+    const status = code === "internal" || code.startsWith("gateway_") ? 502 : 400;
+    return new Response(JSON.stringify({ error: code }), {
+      status, headers: { ...cors, "Content-Type": "application/json" },
     });
   }
 });

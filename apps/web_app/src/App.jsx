@@ -22,6 +22,7 @@ import { supabase } from './supabaseClient';
 import { Logo, LANGS } from './admin/layout/Shell';
 import { Button, IconButton } from './admin/ui/Button';
 import { ChipGroup } from './admin/ui/Chips';
+import { SOM, TENGE } from './admin/lib/machines';
 
 // The storefront wears the panel's look (MicroVend): the dark brand bar on
 // top, blue `brand` for every action, Inter throughout (`admin-ui`). Kaspi
@@ -126,6 +127,9 @@ function reconcileCart(cart, items) {
   return changed ? next : cart;
 }
 
+// get_storefront отдаёт код валюты; без него — тенге.
+const currencySign = (code) => (code === 'KGS' ? SOM : TENGE);
+
 // Цена без хвоста .00, но с дробной частью, если она есть (сомы).
 const fmt = (n) => (Number.isInteger(n) ? String(n) : (Math.round(n * 100) / 100).toFixed(2));
 
@@ -166,7 +170,7 @@ function App() {
   const paymentStatusRef = useRef('idle');
 
   const [categories, setCategories] = useState([]);
-  const [currency, setCurrency] = useState('₸');
+  const [currency, setCurrency] = useState(TENGE);
   paymentStatusRef.current = paymentStatus;
 
   const getCategoryName = (cat) => {
@@ -283,7 +287,7 @@ function App() {
         if (cached) {
           const sf = JSON.parse(cached);
           setItems(sf.items || []);
-          if (sf.currency) setCurrency(sf.currency);
+          if (sf.currency) setCurrency(currencySign(sf.currency));
           if (sf.machid) setCurrentMarketId(sf.machid);
           if (sf.name) setMarketInfo({ name: sf.name, kind: sf.kind });
           hadCache = true;
@@ -308,7 +312,7 @@ function App() {
         return;
       }
       setItems(data.items || []);
-      setCurrency(data.currency || '₸');
+      setCurrency(currencySign(data.currency));
       // Свежий каталог — свежие цены и остатки в корзине (кроме момента оплаты:
       // там корзина уже стала заказом).
       if (paymentStatusRef.current !== 'awaiting_payment' && paymentStatusRef.current !== 'processing') {
@@ -443,6 +447,13 @@ function App() {
           // storefront shows up front, with its «check again» link.
           setMachineOffline(true);
           setPaymentStatus('idle');
+          return;
+        }
+        if (reason === 'out_of_stock' || reason === 'item_unavailable') {
+          // Остатки разошлись с экраном: показываем причину и тянем свежий каталог.
+          setPaymentStatus('error');
+          setErrorMessage(t('pay_err_stock'));
+          fetchStorefront(marketToken);
           return;
         }
         throw new Error(reason || data?.error || 'Payment initialization failed');
